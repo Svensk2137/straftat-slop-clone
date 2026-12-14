@@ -12,6 +12,7 @@ fn main() {
         ))
         .add_systems(Startup, (setup, player::spawn, player::lock_cursor).chain())
         .add_systems(Update, (player::update_camera).chain())
+        .add_systems(FixedUpdate, (player::move_player).chain())
         .run();
 }
 
