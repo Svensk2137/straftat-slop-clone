@@ -1,3 +1,5 @@
+mod hud;
+mod input;
 mod player;
 
 use avian3d::prelude::*;
@@ -10,8 +12,14 @@ fn main() {
             PhysicsPlugins::default().set(PhysicsInterpolationPlugin::interpolate_all()),
             PhysicsDebugPlugin,
         ))
-        .add_systems(Startup, (setup, player::spawn, player::lock_cursor).chain())
-        .add_systems(Update, (player::update_camera).chain())
+        .init_resource::<input::PlayerBindings>()
+        .init_resource::<input::PlayerInput>()
+        .add_systems(
+            Startup,
+            (setup, player::spawn, player::lock_cursor, hud::spawn).chain(),
+        )
+        .add_systems(PreUpdate, input::read_player_input)
+        .add_systems(Update, (player::update_camera, hud::update_velocity_label))
         .add_systems(FixedUpdate, (player::move_player).chain())
         .run();
 }

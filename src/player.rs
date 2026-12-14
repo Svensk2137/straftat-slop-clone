@@ -1,7 +1,20 @@
+use avian3d::math::RVec3;
 use avian3d::prelude::*;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions};
+
+use crate::input::PlayerInput;
+
+const PLAYER_SPEED: f32 = 5.0;
+const GROUND_ACCELERATION: f32 = 40.0;
+const GROUND_FRICTION: f32 = 8.0;
+const STOP_SPEED: f32 = 2.0;
+const AIR_ACCELERATION: f32 = 12.0;
+const AIR_WISH_SPEED_CAP: f32 = 1.5;
+const JUMP_SPEED: f32 = 5.5;
+const GROUND_UPWARD_SPEED_THRESHOLD: f32 = 0.1;
+const GROUND_NORMAL_MIN_DOT: f32 = 0.7;
 
 #[derive(Component)]
 pub struct CameraSettings {
@@ -17,6 +30,13 @@ pub struct PlayerVisual {
     yaw: f32,
 }
 
+#[derive(Component, Default, PartialEq, Eq, Clone, Copy)]
+pub enum PlayerMovementMode {
+    Grounded,
+    #[default]
+    Airborne,
+}
+
 pub fn spawn(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -28,6 +48,17 @@ pub fn spawn(
             RigidBody::Dynamic,
             Collider::cuboid(1.0, 2.0, 1.0),
             LockedAxes::ROTATION_LOCKED,
+            Friction::ZERO.with_combine_rule(CoefficientCombine::Min),
+            Restitution::ZERO.with_combine_rule(CoefficientCombine::Min),
+            ShapeCaster::new(
+                Collider::cuboid(1.0, 0.1, 1.0),
+                RVec3::new(0.0, -0.9, 0.0),
+                Quat::IDENTITY,
+                Dir3::NEG_Y,
+            )
+            .with_max_distance(0.15)
+            .with_max_hits(1),
+            PlayerMovementMode::default(),
             Transform::default(),
         ))
         .with_child((
@@ -91,32 +122,114 @@ pub fn update_camera(
 }
 
 pub fn move_player(
-    keyboard: Res<ButtonInput<KeyCode>>,
+    time: Res<Time>,
+    player_input: Res<PlayerInput>,
     visual_query: Query<&PlayerVisual>,
-    player: Single<&mut LinearVelocity, With<Player>>,
+    player: Single<(&ShapeHits, &mut PlayerMovementMode, &mut LinearVelocity), With<Player>>,
 ) {
     let Ok(visual) = visual_query.single() else {
         return;
     };
-    let mut velocity = player.into_inner();
-    let mut local = Vec3::ZERO;
+    let (ground_hits, mut movement_mode, mut velocity) = player.into_inner();
 
-    if keyboard.pressed(KeyCode::KeyW) {
-        local.z -= 1.0; // forward is -Z in Bevy
+    let is_rising = velocity.y > GROUND_UPWARD_SPEED_THRESHOLD;
+    let has_walkable_ground = ground_hits
+        .iter()
+        .any(|hit| hit.normal1.dot(Vec3::Y) >= GROUND_NORMAL_MIN_DOT);
+
+    *movement_mode = if has_walkable_ground && !is_rising {
+        PlayerMovementMode::Grounded
+    } else {
+        PlayerMovementMode::Airborne
+    };
+
+    let local = Vec3::new(player_input.movement.x, 0.0, -player_input.movement.y);
+    let wish_direction = (Quat::from_rotation_y(visual.yaw) * local).normalize_or_zero();
+    let delta_secs = time.delta_secs();
+
+    match *movement_mode {
+        PlayerMovementMode::Grounded => {
+            apply_ground_friction(&mut velocity, delta_secs);
+            accelerate(
+                &mut velocity,
+                wish_direction,
+                PLAYER_SPEED,
+                GROUND_ACCELERATION,
+                delta_secs,
+            );
+
+            if player_input.jump {
+                velocity.y = JUMP_SPEED;
+                *movement_mode = PlayerMovementMode::Airborne;
+            }
+        }
+        PlayerMovementMode::Airborne => air_accelerate(
+            &mut velocity,
+            wish_direction,
+            PLAYER_SPEED,
+            AIR_WISH_SPEED_CAP,
+            AIR_ACCELERATION,
+            delta_secs,
+        ),
     }
-    if keyboard.pressed(KeyCode::KeyS) {
-        local.z += 1.0;
-    }
-    if keyboard.pressed(KeyCode::KeyA) {
-        local.x -= 1.0;
-    }
-    if keyboard.pressed(KeyCode::KeyD) {
-        local.x += 1.0;
+}
+
+fn apply_ground_friction(velocity: &mut LinearVelocity, delta_secs: f32) {
+    let horizontal_speed = Vec2::new(velocity.x, velocity.z).length();
+    if horizontal_speed == 0.0 {
+        return;
     }
 
-    let direction = (Quat::from_rotation_y(visual.yaw) * local).normalize_or_zero();
-    let speed = 5.0;
+    let control = horizontal_speed.max(STOP_SPEED);
+    let new_speed = (horizontal_speed - control * GROUND_FRICTION * delta_secs).max(0.0);
+    let scale = new_speed / horizontal_speed;
+    velocity.x *= scale;
+    velocity.z *= scale;
+}
 
-    velocity.x = direction.x * speed;
-    velocity.z = direction.z * speed;
+fn accelerate(
+    velocity: &mut LinearVelocity,
+    wish_direction: Vec3,
+    wish_speed: f32,
+    acceleration: f32,
+    delta_secs: f32,
+) {
+    if wish_speed == 0.0 {
+        return;
+    }
+
+    let current_speed = velocity.x * wish_direction.x + velocity.z * wish_direction.z;
+    let add_speed = wish_speed - current_speed;
+    if add_speed <= 0.0 {
+        return;
+    }
+
+    let acceleration_speed = (acceleration * delta_secs * wish_speed).min(add_speed);
+    velocity.x += acceleration_speed * wish_direction.x;
+    velocity.z += acceleration_speed * wish_direction.z;
+}
+
+fn air_accelerate(
+    velocity: &mut LinearVelocity,
+    wish_direction: Vec3,
+    wish_speed: f32,
+    wish_speed_cap: f32,
+    acceleration: f32,
+    delta_secs: f32,
+) {
+    if wish_speed == 0.0 {
+        return;
+    }
+
+    let capped_wish_speed = wish_speed.min(wish_speed_cap);
+    let current_speed = velocity.x * wish_direction.x + velocity.z * wish_direction.z;
+    let add_speed = capped_wish_speed - current_speed;
+    if add_speed <= 0.0 {
+        return;
+    }
+
+    // Keep the uncapped wish speed here to reproduce the classic air-acceleration quirk.
+    let acceleration_speed = (acceleration * delta_secs * wish_speed).min(add_speed);
+    velocity.x += acceleration_speed * wish_direction.x;
+    velocity.z += acceleration_speed * wish_direction.z;
 }
