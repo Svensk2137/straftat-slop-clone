@@ -51,7 +51,7 @@ pub fn spawn(
             Friction::ZERO.with_combine_rule(CoefficientCombine::Min),
             Restitution::ZERO.with_combine_rule(CoefficientCombine::Min),
             ShapeCaster::new(
-                Collider::cuboid(1.0, 0.1, 1.0),
+                Collider::cuboid(0.99, 0.1, 0.99), //edge bug!
                 RVec3::new(0.0, -0.9, 0.0),
                 Quat::IDENTITY,
                 Dir3::NEG_Y,
@@ -59,7 +59,7 @@ pub fn spawn(
             .with_max_distance(0.15)
             .with_max_hits(1),
             PlayerMovementMode::default(),
-            Transform::default(),
+            Transform::from_xyz(0.0, 1.0, 0.0),
         ))
         .with_child((
             PlayerVisual { yaw: 0.0 },
