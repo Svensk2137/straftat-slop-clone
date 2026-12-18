@@ -1,7 +1,7 @@
 use avian3d::prelude::LinearVelocity;
 use bevy::prelude::*;
 
-use crate::player::Player;
+use crate::player::{Player, PlayerMovementMode};
 
 #[derive(Component)]
 pub struct VelocityLabel;
@@ -27,9 +27,16 @@ pub fn spawn(mut commands: Commands) {
 }
 
 pub fn update_velocity_label(
-    player: Single<&LinearVelocity, With<Player>>,
+    player: Single<(&LinearVelocity, &PlayerMovementMode), With<Player>>,
     mut label: Single<&mut Text, With<VelocityLabel>>,
 ) {
-    let horizontal_speed = Vec2::new(player.x, player.z).length();
-    label.0 = format!("Velocity: {horizontal_speed:.1} u/s");
+    let (velocity, movement_mode) = player.into_inner();
+    let speed = Vec3::new(velocity.x, velocity.y, velocity.z).length();
+
+    let state = match movement_mode {
+        PlayerMovementMode::Grounded => "Grounded",
+        PlayerMovementMode::Airborne => "Airborne",
+    };
+
+    label.0 = format!("Velocity: {speed:.1} u/s | {state} | vy: {:.2}", velocity.y);
 }

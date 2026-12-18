@@ -13,7 +13,7 @@ const STOP_SPEED: f32 = 2.0;
 const AIR_ACCELERATION: f32 = 12.0;
 const AIR_WISH_SPEED_CAP: f32 = 1.5;
 const JUMP_SPEED: f32 = 5.5;
-const GROUND_UPWARD_SPEED_THRESHOLD: f32 = 0.1;
+const GROUND_UPWARD_SPEED_THRESHOLD: f32 = 5.0;
 const GROUND_NORMAL_MIN_DOT: f32 = 0.7;
 
 #[derive(Component)]
@@ -132,12 +132,14 @@ pub fn move_player(
     };
     let (ground_hits, mut movement_mode, mut velocity) = player.into_inner();
 
-    let is_rising = velocity.y > GROUND_UPWARD_SPEED_THRESHOLD;
-    let has_walkable_ground = ground_hits
+    let ground_normal = ground_hits
         .iter()
-        .any(|hit| hit.normal1.dot(Vec3::Y) >= GROUND_NORMAL_MIN_DOT);
+        .map(|hit| hit.normal1.normalize_or_zero())
+        .find(|normal| normal.dot(Vec3::Y) >= GROUND_NORMAL_MIN_DOT);
 
-    *movement_mode = if has_walkable_ground && !is_rising {
+    let is_rising = velocity.y > GROUND_UPWARD_SPEED_THRESHOLD;
+
+    *movement_mode = if ground_normal.is_some() && !is_rising {
         PlayerMovementMode::Grounded
     } else {
         PlayerMovementMode::Airborne
@@ -145,14 +147,17 @@ pub fn move_player(
 
     let local = Vec3::new(player_input.movement.x, 0.0, -player_input.movement.y);
     let wish_direction = (Quat::from_rotation_y(visual.yaw) * local).normalize_or_zero();
+    let ground_wish_direction = ground_normal
+        .map(|normal| (wish_direction - normal * wish_direction.dot(normal)).normalize_or_zero())
+        .unwrap_or(wish_direction);
     let delta_secs = time.delta_secs();
 
     match *movement_mode {
         PlayerMovementMode::Grounded => {
             apply_ground_friction(&mut velocity, delta_secs);
-            accelerate(
+            accelerate_on_ground(
                 &mut velocity,
-                wish_direction,
+                ground_wish_direction,
                 PLAYER_SPEED,
                 GROUND_ACCELERATION,
                 delta_secs,
@@ -185,6 +190,32 @@ fn apply_ground_friction(velocity: &mut LinearVelocity, delta_secs: f32) {
     let scale = new_speed / horizontal_speed;
     velocity.x *= scale;
     velocity.z *= scale;
+}
+
+fn accelerate_on_ground(
+    velocity: &mut LinearVelocity,
+    wish_direction: Vec3,
+    wish_speed: f32,
+    acceleration: f32,
+    delta_secs: f32,
+) {
+    if wish_speed == 0.0 {
+        return;
+    }
+
+    let current_speed = velocity.x * wish_direction.x
+        + velocity.y * wish_direction.y
+        + velocity.z * wish_direction.z;
+    let add_speed = wish_speed - current_speed;
+
+    if add_speed <= 0.0 {
+        return;
+    }
+
+    let acceleration_speed = (acceleration * delta_secs * wish_speed).min(add_speed);
+    velocity.x += acceleration_speed * wish_direction.x;
+    velocity.y += acceleration_speed * wish_direction.y;
+    velocity.z += acceleration_speed * wish_direction.z;
 }
 
 fn accelerate(

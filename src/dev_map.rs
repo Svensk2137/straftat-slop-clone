@@ -8,6 +8,7 @@ pub fn spawn(
 ) {
     let concrete = materials.add(Color::srgb(0.24, 0.29, 0.34));
     let ramp_material = materials.add(Color::srgb(0.2, 0.52, 0.62));
+    let steep_ramp_material = materials.add(Color::srgb(0.82, 0.68, 0.22));
     let stair_material = materials.add(Color::srgb(0.82, 0.48, 0.2));
     let platform_material = materials.add(Color::srgb(0.35, 0.62, 0.34));
     let wall_material = materials.add(Color::srgb(0.62, 0.3, 0.32));
@@ -47,6 +48,21 @@ pub fn spawn(
         Vec3::new(-8.0, 1.1, -5.0),
         Quat::from_rotation_z(-0.2),
         "Ramp",
+    );
+
+    let steep_ramp_length = 8.0;
+    let steep_ramp_thickness = 0.4;
+    let steep_ramp_angle = 40.0_f32.to_radians();
+    let steep_ramp_center_y = steep_ramp_length * 0.5 * steep_ramp_angle.sin()
+        + steep_ramp_thickness * 0.5 * steep_ramp_angle.cos();
+    spawn_box(
+        &mut commands,
+        &mut meshes,
+        &steep_ramp_material,
+        Vec3::new(steep_ramp_length, steep_ramp_thickness, 5.0),
+        Vec3::new(8.0, steep_ramp_center_y, -12.0),
+        Quat::from_rotation_z(-steep_ramp_angle),
+        "Steep walkable ramp",
     );
 
     for step in 0..5 {
